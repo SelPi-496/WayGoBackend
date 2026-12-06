@@ -1,0 +1,9 @@
+spring.application.name=WayGoBackend
+server.port=8080
+firebase.credentials=classpath:waygo-9ff8d-firebase-adminsdk-fbsvc-5bd09fdac3.json
+firebase.auto-seed=true
+
+# Google Gemini AI Configuration
+gemini.api.key=${GEMINI_API_KEY:}
+gemini.api.model=gemini-2.5-flash
+gemini.api.url=https://generativelanguage.googleapis.com/v1beta/models

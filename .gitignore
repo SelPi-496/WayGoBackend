@@ -8,7 +8,6 @@ out/
 # Gradle
 .gradle/
 build/
-!gradle/wrapper/gradle-wrapper.jar
 
 # Logs & Binaries
 *.log
@@ -18,6 +17,7 @@ build/
 *.nar
 *.pack
 *.jar
+!gradle/wrapper/gradle-wrapper.jar
 
 # Operating System Files
 .DS_Store
@@ -25,3 +25,5 @@ Thumbs.db
 
 # Environment variables
 .env
+src/main/resources/waygo-9ff8d-firebase-adminsdk-*.json
+src/main/resources/application.properties
