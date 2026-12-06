@@ -27,3 +27,7 @@ Thumbs.db
 .env
 src/main/resources/waygo-9ff8d-firebase-adminsdk-*.json
 src/main/resources/application.properties
+
+src/main/resources/waygo-firebase-admin.json
+src/main/resources/*firebase*adminsdk*.json
+src/main/resources/*firebase-admin*.json
