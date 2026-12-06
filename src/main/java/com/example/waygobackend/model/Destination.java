@@ -4,8 +4,6 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-import java.time.Instant;
-
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -20,6 +18,6 @@ public class Destination {
     private String reason;
     private String topLabel;
     private String imageUrl;
-    private Instant syncedAt;
+    private Long syncedAt;
     private Boolean isDeleted;
 }

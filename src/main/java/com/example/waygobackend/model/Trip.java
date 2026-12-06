@@ -4,8 +4,6 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-import java.time.Instant;
-
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -17,7 +15,7 @@ public class Trip {
     private Integer days;
     private String status;
     private String userId;
-    private Instant syncedAt;
+    private Long syncedAt;
     private Boolean isDeleted;
-    private Instant createdAt;
+    private Long createdAt;
 }

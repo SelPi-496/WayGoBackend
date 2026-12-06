@@ -10,7 +10,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/trips")
-@CrossOrigin(origins = "http://10.0.2.2")
+@CrossOrigin(origins = "*")
 public class TripController {
 
     private final FirebaseService firebaseService;
@@ -22,12 +22,21 @@ public class TripController {
     @GetMapping
     public ResponseEntity<ApiResponse<List<Trip>>> getTripsByUser(@RequestParam(required = false) String userId) {
         List<Trip> data;
-        if (userId != null && !userId.isEmpty()) {
+        if (userId != null && !userId.isBlank()) {
             data = firebaseService.getTripsByUser(userId);
         } else {
-            data = List.of();
+            data = firebaseService.getAllTrips();
         }
         return ResponseEntity.ok(new ApiResponse<>(data, "Lấy danh sách trips thành công", true));
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<ApiResponse<Trip>> getTripById(@PathVariable String id) {
+        Trip data = firebaseService.getTripById(id);
+        if (data == null) {
+            return ResponseEntity.ok(new ApiResponse<>(null, "Không tìm thấy trip", false));
+        }
+        return ResponseEntity.ok(new ApiResponse<>(data, "Lấy trip thành công", true));
     }
 
     @PostMapping

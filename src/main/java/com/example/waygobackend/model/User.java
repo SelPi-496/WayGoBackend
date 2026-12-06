@@ -4,7 +4,8 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 @Data
 @NoArgsConstructor
@@ -15,6 +16,19 @@ public class User {
     private String email;
     private String displayName;
     private String photoUrl;
-    private Instant syncedAt;
-    private Instant createdAt;
+    private String phone;
+    private List<String> savedDestinationIds = new ArrayList<>();
+    private List<String> savedHotelIds = new ArrayList<>();
+    private Long syncedAt;
+    private Long createdAt;
+
+    public User(String id, String firebaseUid, String email, String displayName, String photoUrl, Long syncedAt, Long createdAt) {
+        this.id = id;
+        this.firebaseUid = firebaseUid;
+        this.email = email;
+        this.displayName = displayName;
+        this.photoUrl = photoUrl;
+        this.syncedAt = syncedAt;
+        this.createdAt = createdAt;
+    }
 }
