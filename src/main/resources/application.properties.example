@@ -5,5 +5,12 @@ firebase.auto-seed=true
 
 # Google Gemini AI Configuration
 gemini.api.key=${GEMINI_API_KEY:}
-gemini.api.model=gemini-2.5-flash
+gemini.api.model=gemini-3.5-flash-lite
 gemini.api.url=https://generativelanguage.googleapis.com/v1beta/models
+
+# Admin (chỉ dùng cho demo, hãy đổi giá trị khi triển khai thật)
+admin.default-password=Admin@123
+admin.token.secret=doi-chuoi-bi-mat-nay-thanh-chuoi-ngau-nhien-dai
+admin.token.ttl-hours=8
+# Mật khẩu mặc định cho 4 tài khoản user mẫu (user_01..user_04) phục vụ demo
+user.default-password=WayGo@123

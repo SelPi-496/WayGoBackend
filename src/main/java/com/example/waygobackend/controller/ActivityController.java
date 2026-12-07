@@ -21,12 +21,15 @@ public class ActivityController {
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<Activity>>> getActivities(
+            @RequestParam(required = false) String tripId,
             @RequestParam(required = false) String destinationId,
             @RequestParam(required = false) Integer day
     ) {
         List<Activity> data;
-        if ((destinationId != null && !destinationId.isBlank()) || day != null) {
-            data = firebaseService.getActivities(destinationId, day);
+        if ((tripId != null && !tripId.isBlank())
+                || (destinationId != null && !destinationId.isBlank())
+                || day != null) {
+            data = firebaseService.getActivities(tripId, destinationId, day);
         } else {
             data = firebaseService.getAllActivities();
         }
@@ -50,10 +53,11 @@ public class ActivityController {
 
     @PostMapping("/generate-ai")
     public ResponseEntity<ApiResponse<List<Activity>>> generateAiActivities(
+            @RequestParam(required = false) String tripId,
             @RequestParam String destinationId,
             @RequestParam(defaultValue = "1") Integer day
     ) {
-        List<Activity> data = firebaseService.generateAiActivities(destinationId, day);
+        List<Activity> data = firebaseService.generateAiActivities(tripId, destinationId, day);
         return ResponseEntity.ok(new ApiResponse<>(data, "Gemini AI đã tạo lịch trình hoạt động thành công", true));
     }
 

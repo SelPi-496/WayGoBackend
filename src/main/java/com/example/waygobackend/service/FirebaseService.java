@@ -311,6 +311,15 @@ public class FirebaseService {
             }
 
             User existing = hasExplicitId ? getUserById(docId) : null;
+            if (existing == null && user.getEmail() != null && !user.getEmail().isBlank()) {
+                User byEmail = loginUser(user.getEmail());
+                if (byEmail != null) {
+                    existing = byEmail;
+                    docId = byEmail.getId();
+                }
+            }
+            // Role chỉ do admin thay đổi qua /api/admin, API công khai không được phép nâng quyền
+            user.setRole(existing != null ? existing.getRole() : "user");
             if (existing != null) {
                 if (user.getPhone() == null) {
                     user.setPhone(existing.getPhone());
@@ -504,6 +513,33 @@ public class FirebaseService {
         return user;
     }
 
+    /** Đảm bảo luôn có tài khoản admin mặc định, kể cả khi Firestore đã có dữ liệu từ trước. */
+    public void ensureDefaultAdminUser() {
+        try {
+            if (getUserById("user_admin") == null) {
+                db.collection(COLLECTION_USERS).document("user_admin")
+                        .set(defaultAdminUser(System.currentTimeMillis())).get();
+            }
+        } catch (InterruptedException | ExecutionException e) {
+            throw new RuntimeException("Lỗi tạo admin mặc định: " + e.getMessage(), e);
+        }
+    }
+
+    public User setUserRole(String id, String role) {
+        try {
+            User user = getUserById(id);
+            if (user == null) {
+                return null;
+            }
+            user.setRole("admin".equalsIgnoreCase(role) ? "admin" : "user");
+            user.setSyncedAt(System.currentTimeMillis());
+            db.collection(COLLECTION_USERS).document(id).set(user).get();
+            return user;
+        } catch (InterruptedException | ExecutionException e) {
+            throw new RuntimeException("Lỗi đổi vai trò user: " + e.getMessage(), e);
+        }
+    }
+
     public void deleteUser(String id) {
         deleteDocument(COLLECTION_USERS, id, "Lỗi xóa user: ");
     }
@@ -587,7 +623,29 @@ public class FirebaseService {
     }
 
     public void deleteTrip(String id) {
-        deleteDocument(COLLECTION_TRIPS, id, "Lỗi xóa trip: ");
+        try {
+            List<QueryDocumentSnapshot> bookingDocs = db.collection(COLLECTION_BOOKINGS)
+                    .whereEqualTo("tripId", id)
+                    .get()
+                    .get()
+                    .getDocuments();
+            List<QueryDocumentSnapshot> activityDocs = db.collection(COLLECTION_ACTIVITIES)
+                    .whereEqualTo("tripId", id)
+                    .get()
+                    .get()
+                    .getDocuments();
+            WriteBatch batch = db.batch();
+            batch.delete(db.collection(COLLECTION_TRIPS).document(id));
+            for (QueryDocumentSnapshot doc : bookingDocs) {
+                batch.delete(doc.getReference());
+            }
+            for (QueryDocumentSnapshot doc : activityDocs) {
+                batch.delete(doc.getReference());
+            }
+            batch.commit().get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new RuntimeException("Lỗi xóa trip: " + e.getMessage(), e);
+        }
     }
 
     private List<Trip> seedDefaultTrips() {
@@ -759,15 +817,23 @@ public class FirebaseService {
         return list;
     }
 
-    public List<Activity> getActivities(String destinationId, Integer day) {
+    public List<Activity> getActivities(String tripId, String destinationId, Integer day) {
         List<Activity> all = getAllActivities();
         List<Activity> filtered = new ArrayList<>();
+        boolean filterByTrip = tripId != null && !tripId.isBlank();
+        String trimmedTripId = filterByTrip ? tripId.trim() : null;
         for (Activity act : all) {
-            boolean matchDest = destinationId == null || destinationId.isBlank()
-                    || destinationId.equalsIgnoreCase(act.getDestinationId());
             boolean matchDay = day == null || day.equals(act.getDay());
-            if (matchDest && matchDay) {
-                filtered.add(act);
+            if (filterByTrip) {
+                if (trimmedTripId.equals(act.getTripId()) && matchDay) {
+                    filtered.add(act);
+                }
+            } else {
+                boolean matchDest = destinationId == null || destinationId.isBlank()
+                        || destinationId.equalsIgnoreCase(act.getDestinationId());
+                if (matchDest && matchDay) {
+                    filtered.add(act);
+                }
             }
         }
         return filtered;
@@ -798,18 +864,25 @@ public class FirebaseService {
         deleteDocument(COLLECTION_ACTIVITIES, id, "Lỗi xóa activity: ");
     }
 
-    public List<Activity> generateAiActivities(String destinationId, Integer day) {
+    public List<Activity> generateAiActivities(String tripId, String destinationId, Integer day) {
         String destId = (destinationId == null || destinationId.isBlank()) ? "danang" : destinationId.trim();
         int targetDay = (day == null || day < 1) ? 1 : day;
+        String resolvedTripId = (tripId != null && !tripId.isBlank()) ? tripId.trim() : null;
         Destination dest = getDestinationById(destId);
         String destName = dest != null && dest.getName() != null ? dest.getName() : destId;
         String destPlace = dest != null && dest.getPlace() != null ? dest.getPlace() : "Việt Nam";
 
         List<Activity> generated = geminiService.generateActivitiesWithGemini(destId, destName, destPlace, targetDay);
+        int idx = 1;
         for (Activity act : generated) {
+            act.setTripId(resolvedTripId);
+            if (resolvedTripId != null) {
+                act.setId("act_ai_" + resolvedTripId + "_d" + targetDay + "_" + idx);
+            }
             saveActivity(act);
+            idx++;
         }
-        return getActivities(destId, targetDay);
+        return getActivities(resolvedTripId, destId, targetDay);
     }
 
     public String chatWithAi(String message) {
@@ -1032,28 +1105,28 @@ public class FirebaseService {
         return List.of(
                 new Destination("danang", "danang", "Đà Nẵng", "Thành phố biển đáng sống", "4.9", "1.290.000đ", "96%",
                         "Biển đẹp · Ẩm thực phong phú · Đúng ngân sách", "Đang thịnh hành",
-                        "https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800", now, false),
+                        "/images/dest_danang.jpg", now, false),
                 new Destination("hoian", "hoian", "Hội An", "Phố cổ rực rỡ sắc màu", "4.8", "890.000đ", "91%",
                         "Văn hóa đặc sắc · Không gian lãng mạn", "Phù hợp cặp đôi",
-                        "https://images.unsplash.com/photo-1528127269322-539801943592?w=800", now, false),
+                        "/images/dest_hoian.jpg", now, false),
                 new Destination("halong", "halong", "Vịnh Hạ Long", "Kỳ quan giữa biển trời", "4.9", "1.650.000đ", "87%",
                         "Thiên nhiên kỳ vĩ · Trải nghiệm thư giãn", "Kỳ quan thiên nhiên",
-                        "https://images.unsplash.com/photo-1570366583862-f91883984fde?w=800", now, false),
+                        "/images/dest_halong.jpg", now, false),
                 new Destination("dalat", "dalat", "Đà Lạt", "Thành phố ngàn hoa mộng mơ", "4.8", "950.000đ", "93%",
                         "Khí hậu mát mẻ · Cà phê view đồi thông", "Nghỉ dưỡng cuối tuần",
-                        "https://images.unsplash.com/photo-1583417319070-4a69db38a482?w=800", now, false),
+                        "/images/dest_dalat.jpg", now, false),
                 new Destination("phuquoc", "phuquoc", "Phú Quốc", "Đảo ngọc nắng vàng biển xanh", "4.9", "2.150.000đ", "90%",
                         "Resort ven biển · Lặn ngắm san hô", "Yêu thích nhất",
-                        "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800", now, false),
+                        "/images/dest_phuquoc.jpg", now, false),
                 new Destination("sapa", "sapa", "Sa Pa", "Thị trấn sương mù Tây Bắc", "4.7", "1.120.000đ", "85%",
                         "Ruộng bậc thang · Chinh phục Fansipan", "Khám phá thiên nhiên",
-                        "https://images.unsplash.com/photo-1528181304800-259b08848526?w=800", now, false),
+                        "/images/dest_sapa.jpg", now, false),
                 new Destination("nhatrang", "nhatrang", "Nha Trang", "Vịnh biển năng động miền Trung", "4.7", "1.350.000đ", "88%",
                         "Tắm bùn khoáng · VinWonders · Hải sản tươi", "Gia đình yêu thích",
-                        "https://images.unsplash.com/photo-1519046904884-53103b34b206?w=800", now, false),
+                        "/images/dest_nhatrang.jpg", now, false),
                 new Destination("hue", "hue", "Cố đô Huế", "Di sản cung đình bên sông Hương", "4.8", "780.000đ", "86%",
                         "Đại Nội cổ kính · Ẩm thực cung đình tinh tế", "Văn hóa lịch sử",
-                        "https://images.unsplash.com/photo-1565967511849-76a60a516170?w=800", now, false)
+                        "/images/dest_hue.jpg", now, false)
         );
     }
 
@@ -1067,8 +1140,16 @@ public class FirebaseService {
                 new User("user_03", "user_03", "hoangnam.le@waygo.vn", "Lê Hoàng Nam", null,
                         "0903 111 222", new ArrayList<>(List.of("phuquoc")), new ArrayList<>(), now, now),
                 new User("user_04", "user_04", "thuha.pham@waygo.vn", "Phạm Thu Hà", null,
-                        "0938 444 555", new ArrayList<>(List.of("sapa", "halong")), new ArrayList<>(), now, now)
+                        "0938 444 555", new ArrayList<>(List.of("sapa", "halong")), new ArrayList<>(), now, now),
+                defaultAdminUser(now)
         );
+    }
+
+    private User defaultAdminUser(long now) {
+        User admin = new User("user_admin", "user_admin", "admin@waygo.vn", "Quản trị viên WayGo", null,
+                "0900 000 000", new ArrayList<>(), new ArrayList<>(), now, now);
+        admin.setRole("admin");
+        return admin;
     }
 
     private List<Trip> defaultTrips() {
@@ -1100,31 +1181,41 @@ public class FirebaseService {
     private List<Hotel> defaultHotels() {
         long now = System.currentTimeMillis();
         return List.of(
-                new Hotel("hotel_01", "danang", "Sala Beach Hotel", "Mỹ Khê · Cách biển 120 m", "4.9", "1.284", 1_890_000L, 2_300_000L, "Được yêu thích", "Hồ bơi vô cực · Ăn sáng", null, now),
-                new Hotel("hotel_02", "danang", "Naman Retreat", "Ngũ Hành Sơn · Cách 4,2 km", "4.8", "896", 2_450_000L, 2_900_000L, "Nghỉ dưỡng cao cấp", "Bãi biển riêng · Spa", null, now),
-                new Hotel("hotel_03", "danang", "The Ocean Suites", "Sơn Trà · Cách biển 350 m", "4.7", "642", 1_320_000L, 1_650_000L, "Giá tốt hôm nay", "View biển · Xe đưa đón", null, now),
-                new Hotel("hotel_04", "hoian", "Anantara Hội An", "Ven sông Thu Bồn · Cách 800 m", "4.9", "1.120", 2_650_000L, 3_100_000L, "Được yêu thích", "Hồ bơi sân vườn · Ăn sáng", null, now),
-                new Hotel("hotel_05", "hoian", "La Siesta Resort", "Phố cổ · Cách 1,1 km", "4.8", "954", 1_950_000L, 2_400_000L, "Nghỉ dưỡng cao cấp", "Spa · Xe đạp miễn phí", null, now),
-                new Hotel("hotel_06", "hoian", "Silk Sense River Resort", "Cẩm An · Cách biển 600 m", "4.7", "518", 1_480_000L, 1_850_000L, "Giá tốt hôm nay", "View sông · Xe đưa đón", null, now),
-                new Hotel("hotel_07", "halong", "Oakwood Hạ Long", "Bãi Cháy · Hướng vịnh", "4.8", "735", 2_100_000L, 2_600_000L, "Được yêu thích", "Biệt thự hướng vịnh · Ăn sáng", null, now),
-                new Hotel("hotel_08", "halong", "Vinpearl Resort & Spa", "Đảo Rều · Bãi biển riêng", "4.9", "1.410", 2_890_000L, 3_400_000L, "Nghỉ dưỡng cao cấp", "Bãi biển riêng · Spa", null, now),
-                new Hotel("hotel_09", "halong", "Citadines Marina", "Hùng Thắng · Gần bến du thuyền", "4.7", "489", 1_250_000L, 1_550_000L, "Giá tốt hôm nay", "Hồ bơi trong nhà · Phòng gym", null, now)
+                new Hotel("hotel_01", "danang", "Sala Beach Hotel", "Mỹ Khê · Cách biển 120 m", "4.9", "1.284", 1_890_000L, 2_300_000L, "Được yêu thích", "Hồ bơi vô cực · Ăn sáng", "/images/hotel_01.jpg", now),
+                new Hotel("hotel_02", "danang", "Naman Retreat", "Ngũ Hành Sơn · Cách 4,2 km", "4.8", "896", 2_450_000L, 2_900_000L, "Nghỉ dưỡng cao cấp", "Bãi biển riêng · Spa", "/images/hotel_02.jpg", now),
+                new Hotel("hotel_03", "danang", "The Ocean Suites", "Sơn Trà · Cách biển 350 m", "4.7", "642", 1_320_000L, 1_650_000L, "Giá tốt hôm nay", "View biển · Xe đưa đón", "/images/hotel_03.jpg", now),
+                new Hotel("hotel_04", "hoian", "Anantara Hội An", "Ven sông Thu Bồn · Cách 800 m", "4.9", "1.120", 2_650_000L, 3_100_000L, "Được yêu thích", "Hồ bơi sân vườn · Ăn sáng", "/images/hotel_04.jpg", now),
+                new Hotel("hotel_05", "hoian", "La Siesta Resort", "Phố cổ · Cách 1,1 km", "4.8", "954", 1_950_000L, 2_400_000L, "Nghỉ dưỡng cao cấp", "Spa · Xe đạp miễn phí", "/images/hotel_05.jpg", now),
+                new Hotel("hotel_06", "hoian", "Silk Sense River Resort", "Cẩm An · Cách biển 600 m", "4.7", "518", 1_480_000L, 1_850_000L, "Giá tốt hôm nay", "View sông · Xe đưa đón", "/images/hotel_06.jpg", now),
+                new Hotel("hotel_07", "halong", "Oakwood Hạ Long", "Bãi Cháy · Hướng vịnh", "4.8", "735", 2_100_000L, 2_600_000L, "Được yêu thích", "Biệt thự hướng vịnh · Ăn sáng", "/images/hotel_07.jpg", now),
+                new Hotel("hotel_08", "halong", "Vinpearl Resort & Spa", "Đảo Rều · Bãi biển riêng", "4.9", "1.410", 2_890_000L, 3_400_000L, "Nghỉ dưỡng cao cấp", "Bãi biển riêng · Spa", "/images/hotel_08.jpg", now),
+                new Hotel("hotel_09", "halong", "Citadines Marina", "Hùng Thắng · Gần bến du thuyền", "4.7", "489", 1_250_000L, 1_550_000L, "Giá tốt hôm nay", "Hồ bơi trong nhà · Phòng gym", "/images/hotel_09.jpg", now),
+                new Hotel("hotel_10", "dalat", "Ana Mandara Villas Đà Lạt", "Phường 5 · Đồi thông yên tĩnh", "4.9", "1.045", 2_350_000L, 2_800_000L, "Được yêu thích", "Biệt thự Pháp cổ · Ăn sáng", "/images/hotel_10.jpg", now),
+                new Hotel("hotel_11", "dalat", "MerPerle Dalat Hotel", "Hùng Vương · Cách hồ Xuân Hương 1,5 km", "4.8", "764", 1_550_000L, 1_950_000L, "Giá tốt hôm nay", "Hồ bơi nước ấm · Spa", "/images/hotel_11.jpg", now),
+                new Hotel("hotel_12", "phuquoc", "JW Marriott Phu Quoc", "Bãi Kem · Bãi biển riêng", "4.9", "1.620", 3_850_000L, 4_500_000L, "Nghỉ dưỡng cao cấp", "Hồ bơi vô cực · Bãi biển riêng", "/images/hotel_12.jpg", now),
+                new Hotel("hotel_13", "phuquoc", "Seashells Phu Quoc Hotel", "Dương Đông · Sát chợ đêm", "4.7", "912", 1_690_000L, 2_100_000L, "Được yêu thích", "Hồ bơi hướng biển · Ăn sáng", "/images/hotel_13.jpg", now),
+                new Hotel("hotel_14", "sapa", "Hotel de la Coupole Sapa", "Trung tâm Sapa · Gần ga tàu leo núi", "4.9", "1.310", 2_790_000L, 3_300_000L, "Được yêu thích", "Hồ bơi nước nóng · Spa", "/images/hotel_14.jpg", now),
+                new Hotel("hotel_15", "sapa", "Topas Ecolodge Sapa", "Bản Lếch · View ruộng bậc thang", "4.8", "688", 2_450_000L, 2_900_000L, "Nghỉ dưỡng cao cấp", "Hồ bơi vô cực săn mây · Xe đưa đón", "/images/hotel_15.jpg", now),
+                new Hotel("hotel_16", "nhatrang", "InterContinental Nha Trang", "Trần Phú · Đối diện biển", "4.9", "1.180", 2_590_000L, 3_100_000L, "Được yêu thích", "Hồ bơi hướng vịnh · Ăn sáng", "/images/hotel_16.jpg", now),
+                new Hotel("hotel_17", "nhatrang", "Amiana Resort Nha Trang", "Vịnh Nha Trang · Bãi tắm riêng", "4.8", "845", 2_250_000L, 2_750_000L, "Nghỉ dưỡng cao cấp", "Hồ bơi nước biển · Tắm bùn", "/images/hotel_17.jpg", now),
+                new Hotel("hotel_18", "hue", "Azerai La Residence Huế", "Sông Hương · Nhìn sang Đại Nội", "4.9", "920", 2_490_000L, 2_950_000L, "Được yêu thích", "Hồ bơi ven sông · Spa", "/images/hotel_18.jpg", now),
+                new Hotel("hotel_19", "hue", "Indochine Palace Huế", "Hùng Vương · Trung tâm thành phố", "4.7", "615", 1_390_000L, 1_750_000L, "Giá tốt hôm nay", "Hồ bơi ngoài trời · Ăn sáng", "/images/hotel_19.jpg", now)
         );
     }
 
     private List<Activity> defaultActivities() {
         long now = System.currentTimeMillis();
         return List.of(
-                new Activity("act_01", "danang", 1, "08:00", "Cà phê buổi sáng", "43 Factory Coffee Roaster", "120.000đ", now),
-                new Activity("act_02", "danang", 1, "10:30", "Khám phá bán đảo Sơn Trà", "Chùa Linh Ứng · 8,4 km", "Miễn phí", now),
-                new Activity("act_03", "danang", 1, "15:00", "Tắm biển Mỹ Khê", "Bãi biển Mỹ Khê", "200.000đ", now),
-                new Activity("act_04", "danang", 1, "19:00", "Ăn tối bên sông Hàn", "Nhà hàng Madame Lân", "550.000đ", now),
-                new Activity("act_05", "hoian", 2, "08:30", "Dạo phố cổ buổi sáng", "Chùa Cầu, Hội An", "80.000đ", now),
-                new Activity("act_06", "hoian", 2, "11:30", "Thưởng thức cao lầu", "Chợ Hội An", "180.000đ", now),
-                new Activity("act_07", "hoian", 2, "16:30", "Thả hoa đăng", "Sông Hoài", "150.000đ", now),
-                new Activity("act_08", "danang", 3, "07:30", "Khởi hành lên Bà Nà", "Cáp treo Bà Nà Hills", "900.000đ", now),
-                new Activity("act_09", "danang", 3, "10:00", "Check-in Cầu Vàng", "Vườn Thiên Thai", "Đã gồm vé", now),
-                new Activity("act_10", "danang", 4, "08:00", "Ăn sáng & mua đặc sản", "Chợ Hàn, Đà Nẵng", "450.000đ", now)
+                new Activity("act_01", "trip_01", "danang", 1, "08:00", "Cà phê buổi sáng", "43 Factory Coffee Roaster", "120.000đ", now),
+                new Activity("act_02", "trip_01", "danang", 1, "10:30", "Khám phá bán đảo Sơn Trà", "Chùa Linh Ứng · 8,4 km", "Miễn phí", now),
+                new Activity("act_03", "trip_01", "danang", 1, "15:00", "Tắm biển Mỹ Khê", "Bãi biển Mỹ Khê", "200.000đ", now),
+                new Activity("act_04", "trip_01", "danang", 1, "19:00", "Ăn tối bên sông Hàn", "Nhà hàng Madame Lân", "550.000đ", now),
+                new Activity("act_05", "trip_02", "hoian", 2, "08:30", "Dạo phố cổ buổi sáng", "Chùa Cầu, Hội An", "80.000đ", now),
+                new Activity("act_06", "trip_02", "hoian", 2, "11:30", "Thưởng thức cao lầu", "Chợ Hội An", "180.000đ", now),
+                new Activity("act_07", "trip_02", "hoian", 2, "16:30", "Thả hoa đăng", "Sông Hoài", "150.000đ", now),
+                new Activity("act_08", "trip_01", "danang", 3, "07:30", "Khởi hành lên Bà Nà", "Cáp treo Bà Nà Hills", "900.000đ", now),
+                new Activity("act_09", "trip_01", "danang", 3, "10:00", "Check-in Cầu Vàng", "Vườn Thiên Thai", "Đã gồm vé", now),
+                new Activity("act_10", "trip_01", "danang", 4, "08:00", "Ăn sáng & mua đặc sản", "Chợ Hàn, Đà Nẵng", "450.000đ", now)
         );
     }
 
@@ -1132,25 +1223,45 @@ public class FirebaseService {
         long now = System.currentTimeMillis();
         return List.of(
                 // Khách sạn
-                new ServiceItem("srv_01", "Khách sạn", "danang", "Sala Beach Hotel", "Mỹ Khê · Hồ bơi vô cực", "1.890.000đ", "4.9", null, now),
-                new ServiceItem("srv_02", "Khách sạn", "danang", "Naman Retreat", "Bãi biển riêng · Spa", "2.450.000đ", "4.8", null, now),
-                new ServiceItem("srv_03", "Khách sạn", "danang", "The Ocean Suites", "View biển · Ăn sáng", "1.320.000đ", "4.7", null, now),
+                new ServiceItem("srv_01", "Khách sạn", "danang", "Sala Beach Hotel", "Mỹ Khê · Hồ bơi vô cực", "1.890.000đ", "4.9", "/images/hotel_01.jpg", now),
+                new ServiceItem("srv_02", "Khách sạn", "danang", "Naman Retreat", "Bãi biển riêng · Spa", "2.450.000đ", "4.8", "/images/hotel_02.jpg", now),
+                new ServiceItem("srv_03", "Khách sạn", "danang", "The Ocean Suites", "View biển · Ăn sáng", "1.320.000đ", "4.7", "/images/hotel_03.jpg", now),
                 // Vé máy bay
-                new ServiceItem("srv_04", "Vé máy bay", "danang", "Hà Nội → Đà Nẵng", "08:15 – 09:40 · Bay thẳng", "1.290.000đ", "4.9", null, now),
-                new ServiceItem("srv_05", "Vé máy bay", "danang", "TP.HCM → Đà Nẵng", "10:30 – 11:55 · Bay thẳng", "990.000đ", "4.8", null, now),
-                new ServiceItem("srv_06", "Vé máy bay", "hoian", "Hà Nội → Hội An", "14:10 – 15:35 · Đến Đà Nẵng", "1.450.000đ", "4.7", null, now),
+                new ServiceItem("srv_04", "Vé máy bay", "danang", "Hà Nội → Đà Nẵng", "08:15 – 09:40 · Bay thẳng", "1.290.000đ", "4.9", "/images/srv_flight_coast.jpg", now),
+                new ServiceItem("srv_05", "Vé máy bay", "danang", "TP.HCM → Đà Nẵng", "10:30 – 11:55 · Bay thẳng", "990.000đ", "4.8", "/images/srv_flight_island.jpg", now),
+                new ServiceItem("srv_06", "Vé máy bay", "hoian", "Hà Nội → Hội An", "14:10 – 15:35 · Đến Đà Nẵng", "1.450.000đ", "4.7", "/images/srv_flight_coast.jpg", now),
                 // Tour
-                new ServiceItem("srv_07", "Tour", "danang", "Sơn Trà & Ngũ Hành Sơn", "8 giờ · Nhóm tối đa 10 khách", "790.000đ", "4.9", null, now),
-                new ServiceItem("srv_08", "Tour", "hoian", "Một ngày làm người Hội An", "6 giờ · Có hướng dẫn viên", "650.000đ", "4.8", null, now),
-                new ServiceItem("srv_09", "Tour", "halong", "Du thuyền kỳ quan Hạ Long", "2 ngày 1 đêm · Trọn gói", "2.890.000đ", "4.9", null, now),
+                new ServiceItem("srv_07", "Tour", "danang", "Sơn Trà & Ngũ Hành Sơn", "8 giờ · Nhóm tối đa 10 khách", "790.000đ", "4.9", "/images/srv_07.jpg", now),
+                new ServiceItem("srv_08", "Tour", "hoian", "Một ngày làm người Hội An", "6 giờ · Có hướng dẫn viên", "650.000đ", "4.8", "/images/srv_08.jpg", now),
+                new ServiceItem("srv_09", "Tour", "halong", "Du thuyền kỳ quan Hạ Long", "2 ngày 1 đêm · Trọn gói", "2.890.000đ", "4.9", "/images/srv_09.jpg", now),
                 // Ẩm thực
-                new ServiceItem("srv_10", "Ẩm thực", "danang", "Food tour Đà Nẵng", "4 điểm ăn · 3 giờ", "490.000đ", "4.9", null, now),
-                new ServiceItem("srv_11", "Ẩm thực", "hoian", "Lớp nấu cao lầu", "Chợ Hội An · Bao gồm nguyên liệu", "620.000đ", "4.8", null, now),
-                new ServiceItem("srv_12", "Ẩm thực", "halong", "Bữa tối hải sản bên vịnh", "Set menu · 2 khách", "890.000đ", "4.7", null, now),
+                new ServiceItem("srv_10", "Ẩm thực", "danang", "Food tour Đà Nẵng", "4 điểm ăn · 3 giờ", "490.000đ", "4.9", "/images/srv_10.jpg", now),
+                new ServiceItem("srv_11", "Ẩm thực", "hoian", "Lớp nấu cao lầu", "Chợ Hội An · Bao gồm nguyên liệu", "620.000đ", "4.8", "/images/srv_11.jpg", now),
+                new ServiceItem("srv_12", "Ẩm thực", "halong", "Bữa tối hải sản bên vịnh", "Set menu · 2 khách", "890.000đ", "4.7", "/images/srv_12.jpg", now),
                 // Trải nghiệm ẩn
-                new ServiceItem("srv_13", "Trải nghiệm ẩn", "danang", "Ngắm bình minh cùng ngư dân", "05:00 · Bãi biển Mân Thái", "350.000đ", "4.9", null, now),
-                new ServiceItem("srv_14", "Trải nghiệm ẩn", "hoian", "Đạp xe xuyên làng rau", "07:30 · Trà Quế, Hội An", "280.000đ", "4.8", null, now),
-                new ServiceItem("srv_15", "Trải nghiệm ẩn", "halong", "Chèo kayak qua hang Luồn", "15:00 · Vịnh Hạ Long", "450.000đ", "4.9", null, now)
+                new ServiceItem("srv_13", "Trải nghiệm ẩn", "danang", "Ngắm bình minh cùng ngư dân", "05:00 · Bãi biển Mân Thái", "350.000đ", "4.9", "/images/srv_13.jpg", now),
+                new ServiceItem("srv_14", "Trải nghiệm ẩn", "hoian", "Đạp xe xuyên làng rau", "07:30 · Trà Quế, Hội An", "280.000đ", "4.8", "/images/srv_14.jpg", now),
+                new ServiceItem("srv_15", "Trải nghiệm ẩn", "halong", "Chèo kayak qua hang Luồn", "15:00 · Vịnh Hạ Long", "450.000đ", "4.9", "/images/srv_15.jpg", now),
+                // Đà Lạt
+                new ServiceItem("srv_16", "Vé máy bay", "dalat", "TP.HCM → Đà Lạt (Liên Khương)", "07:30 – 08:25 · Bay thẳng", "890.000đ", "4.8", "/images/srv_flight_highland.jpg", now),
+                new ServiceItem("srv_17", "Tour", "dalat", "Săn mây Cầu Đất & Đồi chè", "04:30 – 10:30 · Có xe đưa đón", "450.000đ", "4.9", "/images/srv_17.jpg", now),
+                new ServiceItem("srv_18", "Ẩm thực", "dalat", "Food tour lẩu gà lá é & bánh căn", "Chợ đêm Đà Lạt · 4 điểm ăn", "380.000đ", "4.8", "/images/srv_18.jpg", now),
+                // Phú Quốc
+                new ServiceItem("srv_19", "Vé máy bay", "phuquoc", "Hà Nội → Phú Quốc", "09:00 – 11:10 · Bay thẳng", "1.650.000đ", "4.8", "/images/srv_flight_island.jpg", now),
+                new ServiceItem("srv_20", "Tour", "phuquoc", "Cano 4 đảo & Cáp treo Hòn Thơm", "Cả ngày · Gồm bữa trưa hải sản", "1.150.000đ", "4.9", "/images/srv_20.jpg", now),
+                new ServiceItem("srv_21", "Trải nghiệm ẩn", "phuquoc", "Ngắm hoàng hôn Sunset Sanato & câu mực đêm", "17:00 – 21:00 · Trên tàu gỗ", "550.000đ", "4.8", "/images/srv_21.jpg", now),
+                // Sapa
+                new ServiceItem("srv_22", "Tour", "sapa", "Chinh phục đỉnh Fansipan trọn gói", "Cáp treo + Tàu hỏa Mường Hoa", "1.120.000đ", "4.9", "/images/srv_22.jpg", now),
+                new ServiceItem("srv_23", "Ẩm thực", "sapa", "Lẩu cá hồi & thắng cố bản địa", "Set 2 khách · Trung tâm Sapa", "540.000đ", "4.8", "/images/srv_23.jpg", now),
+                new ServiceItem("srv_24", "Trải nghiệm ẩn", "sapa", "Trekking bản Tả Van & tắm lá thuốc người Dao", "5 giờ · Có hướng dẫn viên bản địa", "480.000đ", "4.9", "/images/srv_24.jpg", now),
+                // Nha Trang
+                new ServiceItem("srv_25", "Vé máy bay", "nhatrang", "Hà Nội → Nha Trang (Cam Ranh)", "08:00 – 09:55 · Bay thẳng", "1.350.000đ", "4.8", "/images/srv_flight_coast.jpg", now),
+                new ServiceItem("srv_26", "Tour", "nhatrang", "Lặn ngắm san hô Hòn Mun & Vịnh San Hô", "1 ngày · Bao gồm dụng cụ lặn", "690.000đ", "4.9", "/images/srv_26.jpg", now),
+                new ServiceItem("srv_27", "Trải nghiệm ẩn", "nhatrang", "Tắm bùn khoáng nóng I-Resort", "Gói khoáng nóng + thảo dược", "420.000đ", "4.8", "/images/srv_27.jpg", now),
+                // Huế
+                new ServiceItem("srv_28", "Vé máy bay", "hue", "TP.HCM → Huế (Phú Bài)", "09:15 – 10:40 · Bay thẳng", "1.050.000đ", "4.8", "/images/srv_flight_highland.jpg", now),
+                new ServiceItem("srv_29", "Tour", "hue", "Đại Nội – Lăng Tự Đức – Chùa Thiên Mụ", "1 ngày · Hướng dẫn viên lịch sử", "620.000đ", "4.9", "/images/srv_29.jpg", now),
+                new ServiceItem("srv_30", "Ẩm thực", "hue", "Thưởng thức ẩm thực cung đình & nghe ca Huế", "Du thuyền sông Hương · Buổi tối", "490.000đ", "4.9", "/images/srv_30.jpg", now)
         );
     }
 

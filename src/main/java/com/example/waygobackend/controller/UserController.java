@@ -1,10 +1,12 @@
 package com.example.waygobackend.controller;
 
+import com.example.waygobackend.dto.AuthResponse;
 import com.example.waygobackend.dto.LoginRequest;
 import com.example.waygobackend.dto.RegisterRequest;
 import com.example.waygobackend.model.ApiResponse;
 import com.example.waygobackend.model.Destination;
 import com.example.waygobackend.model.User;
+import com.example.waygobackend.security.UserAuthService;
 import com.example.waygobackend.service.FirebaseService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -17,9 +19,11 @@ import java.util.List;
 public class UserController {
 
     private final FirebaseService firebaseService;
+    private final UserAuthService userAuthService;
 
-    public UserController(FirebaseService firebaseService) {
+    public UserController(FirebaseService firebaseService, UserAuthService userAuthService) {
         this.firebaseService = firebaseService;
+        this.userAuthService = userAuthService;
     }
 
     @GetMapping
@@ -50,18 +54,35 @@ public class UserController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<ApiResponse<User>> login(@RequestBody LoginRequest request) {
-        User user = firebaseService.loginUser(request.getEmail());
-        if (user == null) {
-            return ResponseEntity.ok(new ApiResponse<>(null, "Không tìm thấy tài khoản với email này", false));
+    public ResponseEntity<ApiResponse<AuthResponse>> login(@RequestBody LoginRequest request) {
+        if (request == null || request.getEmail() == null || request.getEmail().isBlank()
+                || request.getPassword() == null || request.getPassword().isBlank()) {
+            return ResponseEntity.badRequest()
+                    .body(new ApiResponse<>(null, "Vui lòng nhập đầy đủ email và mật khẩu", false));
         }
-        return ResponseEntity.ok(new ApiResponse<>(user, "Đăng nhập thành công", true));
+        AuthResponse auth = userAuthService.authenticate(request.getEmail(), request.getPassword());
+        if (auth == null) {
+            return ResponseEntity.status(401)
+                    .body(new ApiResponse<>(null, "Email hoặc mật khẩu không chính xác", false));
+        }
+        return ResponseEntity.ok(new ApiResponse<>(auth, "Đăng nhập thành công", true));
     }
 
     @PostMapping("/register")
-    public ResponseEntity<ApiResponse<User>> register(@RequestBody RegisterRequest request) {
-        User user = firebaseService.registerUser(request.getEmail(), request.getDisplayName());
-        return ResponseEntity.ok(new ApiResponse<>(user, "Đăng ký user thành công", true));
+    public ResponseEntity<ApiResponse<AuthResponse>> register(@RequestBody RegisterRequest request) {
+        if (request == null) {
+            return ResponseEntity.badRequest()
+                    .body(new ApiResponse<>(null, "Thiếu thông tin đăng ký", false));
+        }
+        try {
+            AuthResponse auth = userAuthService.register(
+                    request.getEmail(), request.getPassword(), request.getDisplayName());
+            return ResponseEntity.ok(new ApiResponse<>(auth, "Đăng ký tài khoản thành công", true));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(new ApiResponse<>(null, e.getMessage(), false));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(409).body(new ApiResponse<>(null, e.getMessage(), false));
+        }
     }
 
     @PostMapping("/{id}/favorites/destinations/{destinationId}")
@@ -91,6 +112,7 @@ public class UserController {
     @DeleteMapping("/{id}")
     public ResponseEntity<ApiResponse<Void>> deleteUser(@PathVariable String id) {
         firebaseService.deleteUser(id);
+        userAuthService.removeCredentials(id);
         return ResponseEntity.ok(new ApiResponse<>(null, "Xóa user thành công", true));
     }
 

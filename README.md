@@ -18,8 +18,8 @@ Spring Boot Backend (WayGoBackend)
         ├── Service Layer    (FirebaseService + GeminiService [3 tính năng AI] + WriteBatch Seeder)
         └── Config Layer     (FirebaseConfig, FirebaseDataSeeder, GlobalExceptionHandler)
         │
-        ├── Firebase Admin SDK ──► Cloud Firestore (8 Collections, 66 bản ghi mẫu)
-        └── REST HTTPS         ──► Google Gemini API (gemini-2.5-flash)
+        ├── Firebase Admin SDK ──► Cloud Firestore (8 Collections, 92 bản ghi mẫu)
+        └── REST HTTPS         ──► Google Gemini API (gemini-3.5-flash-lite)
 ```
 
 ### Kết nối từ `WayGoFrontend` (`RetrofitClient.kt`)
@@ -215,19 +215,19 @@ Tất cả các trường thời gian (`syncedAt`, `createdAt`) đều dùng ki�
 | Method | Endpoint | Mô tả |
 |---|---|---|
 | `GET` / `POST` | `/api/seed` | Khởi tạo dữ liệu mẫu cho các collection còn trống |
-| `GET` / `POST` | `/api/seed?force=true` | Xóa dữ liệu cũ và khôi phục lại toàn bộ **66 bản ghi mẫu chuẩn** |
+| `GET` / `POST` | `/api/seed?force=true` | Xóa dữ liệu cũ và khôi phục lại toàn bộ **92 bản ghi mẫu chuẩn** (đầy đủ khách sạn & dịch vụ cho cả 8 điểm đến) |
 
 **Response (`POST /api/seed?force=true`):**
 ```json
 {
   "data": {
     "destinations": 8,
-    "users": 4,
+    "users": 5,
     "trips": 6,
     "bookings": 8,
-    "hotels": 9,
+    "hotels": 19,
     "activities": 10,
-    "services": 15,
+    "services": 30,
     "reviews": 6
   },
   "message": "Khởi tạo dữ liệu mẫu trên Firebase Firestore thành công",
@@ -278,8 +278,8 @@ Danh sách ID mẫu: `user_01` → `user_04`.
 | `GET` | `/api/users/{id}` | Lấy thông tin 1 user theo `id` |
 | `POST` | `/api/users` | Lưu/đồng bộ user lên Firestore (tự giữ lại `phone` & danh sách yêu thích cũ nếu payload không gửi) |
 | `PUT` | `/api/users/{id}` | Cập nhật hồ sơ user (`displayName`, `email`, `phone`, `photoUrl`...) |
-| `POST` | `/api/users/login` | Đăng nhập bằng email (`LoginRequest`) |
-| `POST` | `/api/users/register` | Đăng ký user mới trên Firestore (`RegisterRequest`) |
+| `POST` | `/api/users/login` | Đăng nhập kiểm tra mật khẩu **PBKDF2-SHA256** (`LoginRequest` → `{user, adminToken}`, sai mật khẩu trả `401`) |
+| `POST` | `/api/users/register` | Đăng ký user mới (`RegisterRequest`, chặn trùng email trả `409`, băm mật khẩu lưu ở `user_credentials`) |
 | `POST` | `/api/users/{id}/favorites/destinations/{destinationId}` | Toggle thả tim / bỏ lưu điểm đến |
 | `POST` | `/api/users/{id}/favorites/hotels/{hotelId}` | Toggle thả tim / bỏ lưu khách sạn |
 | `GET` | `/api/users/{id}/favorites/destinations` | Lấy danh sách `Destination` đã lưu của user |
@@ -364,7 +364,7 @@ Bổ sung đầy đủ các endpoints cho 9 controllers (`destinations` + `recom
 
    # Google Gemini AI Configuration
    gemini.api.key=${GEMINI_API_KEY:}
-   gemini.api.model=gemini-2.5-flash
+   gemini.api.model=gemini-3.5-flash-lite
    gemini.api.url=https://generativelanguage.googleapis.com/v1beta/models
    ```
 2. **Cấu hình Google Gemini API Key (an toàn khi push lên GitHub):**
@@ -376,7 +376,7 @@ Bổ sung đầy đủ các endpoints cho 9 controllers (`destinations` + `recom
      ```bash
      export GEMINI_API_KEY="AIzaSy..."
      ```
-   - Khi gọi 3 tính năng AI (`GET /api/destinations/recommend`, `POST /api/activities/generate-ai`, `POST /api/users/chat`), `GeminiService` sẽ gửi prompt tiếng Việt tới `gemini-2.5-flash`, nhận kết quả và xử lý lưu/hiển thị. Nếu chưa gắn API key hoặc gặp lỗi mạng, hệ thống tự động chuyển sang cơ chế fallback để app luôn chạy ổn định khi demo.
+   - Khi gọi 3 tính năng AI (`GET /api/destinations/recommend`, `POST /api/activities/generate-ai`, `POST /api/users/chat`), `GeminiService` sẽ gửi prompt tiếng Việt tới `gemini-3.5-flash-lite`, nhận kết quả và xử lý lưu/hiển thị. Nếu chưa gắn API key hoặc gặp lỗi mạng, hệ thống tự động chuyển sang cơ chế fallback để app luôn chạy ổn định khi demo.
 3. **Khởi chạy server:**
    ```bash
    ./gradlew bootRun
@@ -385,7 +385,7 @@ Bổ sung đầy đủ các endpoints cho 9 controllers (`destinations` + `recom
 4. **Kiểm tra nhanh dữ liệu mẫu bằng trình duyệt / curl:**
    - Xem điểm đến: `GET http://localhost:8080/api/destinations`
    - Test Gemini AI gợi ý: `GET "http://localhost:8080/api/destinations/recommend?budget=6&companion=C%E1%BA%B7p%20%C4%91%C3%B4i&moods=Bi%E1%BB%83n,%E1%BA%A8m%20th%E1%BB%B1c&note=y%C3%AAn%20t%C4%A9nh"`
-   - Reset lại đủ 66 bản ghi mẫu: `POST http://localhost:8080/api/seed?force=true`
+   - Reset lại đủ 92 bản ghi mẫu: `POST http://localhost:8080/api/seed?force=true`
 5. **Chạy unit test:**
    ```bash
    ./gradlew test
@@ -395,10 +395,57 @@ Bổ sung đầy đủ các endpoints cho 9 controllers (`destinations` + `recom
 
 ## 7. Kịch bản Demo Thuyết trình Báo cáo (7 bước)
 
-1. **Chuẩn bị (Reset dữ liệu chuẩn):** Mở app → tab **Cá nhân → Cài đặt tài khoản** → bấm **"Khôi phục 66 bản ghi mẫu (Reset Demo)"** (hoặc gọi `POST /api/seed?force=true`).
+1. **Chuẩn bị (Reset dữ liệu chuẩn):** Mở app → tab **Cá nhân → Cài đặt tài khoản** → bấm **"Khôi phục 92 bản ghi mẫu (Reset Demo)"** (hoặc gọi `POST /api/seed?force=true`). Khi đặt khách sạn/dịch vụ theo Kế hoạch (Trip) đã chọn và xóa kế hoạch qua `DELETE /api/trips/{id}`, các `bookings` gắn với `tripId` đó sẽ tự động được cascade-delete đồng bộ.
 2. **Khám phá & Tìm kiếm:** Ở tab **Khám phá**, cho xem 8 điểm đến tải từ Firestore, thử tìm `"Đà Nẵng"` hoặc `"Phố cổ"`, bấm tim lưu địa điểm và mở chi tiết để xem/viết đánh giá cộng đồng (`/api/reviews`).
 3. **Gemini AI Tư vấn điểm đến:** Bấm banner **"Tìm chuyến đi hợp mood"** → chọn ngày, người đi cùng, kéo ngân sách, nhập mong muốn → bấm **"Để Gemini tìm điểm đến"** để xem Top 3 điểm đến + lời giải thích do Gemini viết → bấm tạo kế hoạch (`POST /api/trips`).
 4. **Gemini AI Tự sinh lịch trình & CRUD hoạt động:** Vào chuyến đi vừa tạo (hoặc chọn ngày trống), bấm **"✨ Nhờ Gemini AI tạo lịch trình ngày này"** (`POST /api/activities/generate-ai`) để AI tự tạo 3 hoạt động trong ngày, sau đó thử bấm nút `...` để **Sửa / Xóa** một hoạt động.
 5. **Đặt Khách sạn & 5 Danh mục Dịch vụ:** Mở tab **Đặt chỗ** (hoặc 5 danh mục ở Khám phá), lọc khách sạn / tìm dịch vụ, bấm **"Đặt trước ngay"** (`POST /api/bookings`) và nhận mã đặt chỗ thật.
 6. **Thanh toán / Hủy đơn đặt chỗ:** Ngay đầu tab **Đặt chỗ** (hoặc **Cá nhân → Đơn đặt chỗ của tôi**), chạm vào đơn vừa tạo để bấm **"Xác nhận thanh toán"** (`PUT /api/bookings/{id}`) hoặc **"Hủy đặt chỗ"** (`DELETE /api/bookings/{id}`).
-7. **Chat Trợ lý Gemini AI & Tài khoản:** Vào **Cá nhân → Trợ giúp & hỗ trợ → Bắt đầu trò chuyện** để hỏi đáp trực tiếp với Gemini AI, và thử cập nhật Số điện thoại trong **Cài đặt tài khoản** (`PUT /api/users/{id}`) hoặc **Đăng xuất / Đăng nhập** tài khoản khác.
+7. **Đăng nhập, Chat Trợ lý Gemini AI & Tài khoản:** Trên màn hình **Đăng nhập/Đăng ký** ban đầu, thử nút điền nhanh tài khoản Demo (`khiem.nguyen@waygo.vn` / `WayGo@123` hoặc `admin@waygo.vn` / `Admin@123`), vào **Cá nhân → Trợ giúp & hỗ trợ → Bắt đầu trò chuyện** để hỏi đáp với Gemini AI, và thử cập nhật Số điện thoại trong **Cài đặt tài khoản** (`PUT /api/users/{id}`).
+
+## 8. Chế độ Admin (quản trị) & Xác thực người dùng
+
+Hệ thống hỗ trợ xác thực mật khẩu thật cho cả User và Admin.
+
+### 8.1. Cách hoạt động
+- User có trường `role` (`user` mặc định, `admin`). API công khai **không** thể tự nâng quyền: `role` chỉ đổi qua `PUT /api/admin/users/{id}/role`.
+- Mật khẩu được băm **PBKDF2-SHA256** kèm salt ngẫu nhiên 16 byte và lưu ở collection riêng (`user_credentials` cho người dùng thường, `admin_credentials` cho admin), hoàn toàn tách biệt khỏi document `users` nên không lộ qua API.
+- `POST /api/users/login` trả `{user, adminToken}` (nếu đăng nhập bằng tài khoản admin thì cấp luôn `adminToken`, sai email/mật khẩu trả `401`). `POST /api/users/register` kiểm tra định dạng, mật khẩu ≥ 6 ký tự (sai trả `400`) và chống trùng email (`409`).
+- `POST /api/admin/login` trả về token dạng `payload.signature` (HMAC-SHA256, hết hạn sau `admin.token.ttl-hours`, mặc định 8 giờ).
+- `AdminInterceptor` yêu cầu header `Authorization: Bearer <token>` cho:
+  - toàn bộ `/api/admin/**` (trừ `/api/admin/login`);
+  - các thao tác ghi (`POST`/`PUT`/`DELETE`) lên `/api/destinations`, `/api/hotels`, `/api/services`. Các `GET` vẫn mở cho app người dùng.
+- Thiếu hoặc sai token trả `401`.
+
+### 8.2. Cấu hình (`application.properties`, file này bị `.gitignore`)
+```properties
+admin.default-password=Admin@123
+admin.token.secret=<chuỗi-ngẫu-nhiên-dài>
+admin.token.ttl-hours=8
+user.default-password=WayGo@123
+```
+- Tài khoản user mẫu (`user_01`..`user_04`, VD: `khiem.nguyen@waygo.vn`) dùng mật khẩu mặc định `WayGo@123` (tự khởi tạo khi server khởi động hoặc khi Reset Demo).
+- Tài khoản admin mặc định: `admin@waygo.vn` (id `user_admin`), được tạo tự động khi backend khởi động nếu chưa có.
+- Mật khẩu admin ban đầu lấy từ `admin.default-password` (`Admin@123`). **Hãy đổi cả mật khẩu và `admin.token.secret` khi triển khai thật.** Nếu để trống `admin.token.secret`, backend sinh khóa ngẫu nhiên (token mất hiệu lực khi khởi động lại).
+- Khi thăng một user thành admin, user đó dùng mật khẩu mặc định admin hoặc mật khẩu `user_credentials` hiện có của mình.
+
+### 8.3. API admin
+| Method | Endpoint | Chức năng |
+|---|---|---|
+| `POST` | `/api/admin/login` | Đăng nhập admin `{email, password}` → `{token, userId, displayName}` |
+| `GET` | `/api/admin/stats` | Thống kê: số lượng, doanh thu, đặt chỗ theo trạng thái, top điểm đến |
+| `GET` | `/api/admin/bookings` | Tất cả đặt chỗ |
+| `PUT` | `/api/admin/bookings/{id}/status` | Đổi trạng thái `{status}` |
+| `GET` | `/api/admin/users` | Danh sách người dùng |
+| `PUT` | `/api/admin/users/{id}/role` | Đổi vai trò `{role: "admin"\|"user"}` (không hạ admin cuối cùng) |
+| `DELETE` | `/api/admin/users/{id}` | Xóa người dùng (không tự xóa mình, không xóa admin cuối cùng) |
+| `POST`/`PUT`/`DELETE` | `/api/destinations`, `/api/hotels`, `/api/services` | CRUD danh mục (cần token admin) |
+
+Thử nhanh:
+```bash
+TOKEN=$(curl -s -X POST localhost:8080/api/admin/login -H 'Content-Type: application/json' \
+  -d '{"email":"admin@waygo.vn","password":"Admin@123"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['token'])")
+curl -s localhost:8080/api/admin/stats -H "Authorization: Bearer $TOKEN"
+```
+
+> Lưu ý: cơ chế token tự xây dựng, băm PBKDF2 phù hợp đồ án demo. Triển khai thật nên dùng JWT chuẩn và HTTPS.
