@@ -1,5 +1,6 @@
 package com.example.waygobackend.config;
 
+import com.example.waygobackend.security.UserAuthService;
 import com.example.waygobackend.service.FirebaseService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,9 +20,11 @@ public class FirebaseDataSeeder implements ApplicationRunner {
     private boolean autoSeed;
 
     private final FirebaseService firebaseService;
+    private final UserAuthService userAuthService;
 
-    public FirebaseDataSeeder(FirebaseService firebaseService) {
+    public FirebaseDataSeeder(FirebaseService firebaseService, UserAuthService userAuthService) {
         this.firebaseService = firebaseService;
+        this.userAuthService = userAuthService;
     }
 
     @Override
@@ -32,6 +35,8 @@ public class FirebaseDataSeeder implements ApplicationRunner {
         try {
             Map<String, Integer> counts = firebaseService.seedAllData(false);
             log.info("Firebase Firestore auto-seed hoàn tất (số document mỗi collection): {}", counts);
+            firebaseService.ensureDefaultAdminUser();
+            userAuthService.ensureSeededUserCredentials(false);
         } catch (Exception e) {
             log.warn("Không thể tự động seed dữ liệu Firebase Firestore khi khởi động: {}", e.getMessage());
         }

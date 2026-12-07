@@ -35,7 +35,7 @@ public class GeminiService {
     @Value("${gemini.api.key:}")
     private String apiKey;
 
-    @Value("${gemini.api.model:gemini-2.5-flash}")
+    @Value("${gemini.api.model:gemini-3.5-flash-lite}")
     private String model;
 
     @Value("${gemini.api.url:https://generativelanguage.googleapis.com/v1beta/models}")
@@ -160,11 +160,23 @@ public class GeminiService {
         if (parts == null || parts.isEmpty()) {
             return null;
         }
-        JsonElement textEl = parts.get(0).getAsJsonObject().get("text");
-        if (textEl == null || textEl.isJsonNull()) {
+        for (JsonElement element : parts) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject part = element.getAsJsonObject();
+            JsonElement thoughtEl = part.get("thought");
+            boolean isThought = thoughtEl != null && !thoughtEl.isJsonNull() && thoughtEl.getAsBoolean();
+            JsonElement textEl = part.get("text");
+            if (!isThought && textEl != null && !textEl.isJsonNull()) {
+                return stripMarkdownFences(textEl.getAsString());
+            }
+        }
+        JsonElement fallbackText = parts.get(0).getAsJsonObject().get("text");
+        if (fallbackText == null || fallbackText.isJsonNull()) {
             return null;
         }
-        return stripMarkdownFences(textEl.getAsString());
+        return stripMarkdownFences(fallbackText.getAsString());
     }
 
     private String stripMarkdownFences(String rawText) {
